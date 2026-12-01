@@ -1,10 +1,13 @@
 """Rich-based scrolling transcript + REPL with slash commands."""
 from __future__ import annotations
 
+import shlex
+from pathlib import Path
+
 from rich.console import Console
 from rich.text import Text
 
-from . import tools
+from . import config, tools
 from .agent import Agent, Approval, Mode
 from .llm.base import BackendError
 from .safety import Risk, Verdict
@@ -18,15 +21,17 @@ HELP = """\
 /backend    show the active model backend
 /model      pick a model (or: /model NAME, /model N)
 /allowed    subcommands auto-approved this session
-/clear      forget the conversation
+/config     show the config file; /config set KEY=VALUE saves a setting; /config init [--force] writes defaults
+/clear     forget the conversation
 /exit       quit (Ctrl-D also works)
 Anything else is a request in plain English."""
 
 
 class ConsoleUI:
-    def __init__(self, console: Console | None = None):
+    def __init__(self, console: Console | None = None, config_path: Path | None = None):
         self.console = console or Console()
         self.trace_enabled = False
+        self.config_path = config_path or config.CONFIG_PATH
 
     # ---- Frontend protocol -----------------------------------------
     def assistant_text(self, text: str) -> None:
@@ -149,6 +154,8 @@ class ConsoleUI:
             self.console.print(Text(agent.backend.name))
         elif cmd == "/allowed":
             self.console.print(Text(", ".join(sorted(agent.allowed)) or "(none)"))
+        elif cmd == "/config":
+            self._config(agent, line.split(maxsplit=1)[1] if " " in line else "")
         elif cmd == "/clear":
             agent.reset()
             self.notice("conversation cleared")
@@ -186,7 +193,56 @@ class ConsoleUI:
             self.notice(f"'{choice}' is not one of the server's models", error=True)
             return
         be.set_model(choice)
-        self.notice(f"model set to {choice} (this session only; set [openai].model in the config to keep it)")
+        self.notice(f"model set to {choice} (this session only; to keep it: /config set openai.model={choice})")
+
+    _CONFIG_USAGE = "usage: /config [show] | /config set KEY=VALUE [KEY=VALUE ...] | /config init [--force]"
+
+    def _config(self, agent: Agent, rest: str) -> None:
+        try:
+            args = shlex.split(rest)
+        except ValueError as e:
+            self.notice(f"{e}; {self._CONFIG_USAGE}", error=True)
+            return
+        sub = args[0].lower() if args else "show"
+        path = self.config_path
+        try:
+            if sub == "show" and len(args) <= 1:
+                if not path.exists():
+                    self.console.print(Text(f"no config file at {path}; /config init creates one", style="dim"))
+                    return
+                self.console.print(Text(str(path), style="bold"))
+                self.console.print(Text(path.read_text().rstrip()))
+            elif sub == "init" and args[1:] in ([], ["--force"]):
+                backup = config.init(path, force=bool(args[1:]))
+                self.notice(f"wrote default config to {path}" + (f" (previous file kept as {backup})" if backup else "")
+                            + "; it applies the next time long starts")
+            elif sub == "set" and len(args) > 1:
+                # `/config set KEY VALUE` is accepted as well as `/config set KEY=VALUE ...`
+                pairs = [f"{args[1]}={args[2]}"] if len(args) == 3 and "=" not in args[1] else args[1:]
+                for key, value in config.update(path, pairs):
+                    self.notice(f"saved {config.describe(key, value)} - {self._apply_setting(agent, key, value)}")
+            else:
+                self.notice(self._CONFIG_USAGE, error=True)
+        except (config.ConfigError, OSError) as e:
+            self.notice(str(e), error=True)
+
+    def _apply_setting(self, agent: Agent, key: str, value) -> str:
+        """Apply a saved setting to the running session where that's possible; say what happened."""
+        if key == "mode":
+            agent.mode = Mode(value)
+        elif key == "trace":
+            self.trace_enabled = value
+        elif key == "max_steps":
+            agent.max_steps = value
+        elif key == "skills.match":
+            if agent.skills is None:
+                return "skills aren't loaded this session (--no-skills); applies next start"
+            agent.skill_match = value
+        elif key == "openai.model" and hasattr(agent.backend, "set_model"):
+            agent.backend.set_model(value)
+        else:
+            return "applies the next time long starts"
+        return "applied now"
 
     def _set_mode(self, agent: Agent, name: str) -> None:
         if not name:

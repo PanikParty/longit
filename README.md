@@ -78,6 +78,7 @@ Describe what you want in plain English. In the interactive prompt these slash c
 | `/model` | list the server's models and pick one (`/model NAME` or `/model N` to switch directly) |
 | `/backend` | show the active backend and model |
 | `/allowed` | subcommands auto-approved this session |
+| `/config` | show the config file; `/config set KEY=VALUE ...` saves settings; `/config init [--force]` writes the defaults |
 | `/clear` | forget the conversation |
 | `/exit` | quit (Ctrl-D also works) |
 
@@ -237,6 +238,22 @@ n_ctx = 8192
 n_gpu_layers = -1
 ```
 
+You don't have to write this file by hand:
+
+```bash
+long --init-config                              # write the defaults (refuses if the file exists; --force replaces it, keeping .bak)
+long --set-config openai.model=llama3.1:8b      # change a setting (creates the file if needed)
+long --set-config mode=auto --set-config trace=true   # several at once
+```
+
+Both write to `--config FILE` if given, and exit without starting a session. Inside the interactive prompt the same
+is available as `/config set KEY=VALUE ...` (or `/config set KEY VALUE`; quote values with spaces) and `/config init`.
+`mode`, `trace`, `max_steps`, `skills.match` and `openai.model` also take effect immediately; the rest apply the next
+time `long` starts. `--set-config` accepts the keys shown
+above (tables as `table.key`, plus `llamacpp.chat_format`), checks the value's type and allowed values before saving,
+and keeps any other keys already in the file. The file is rewritten in a standard layout, so comments you added by
+hand are not kept.
+
 | Flag | Meaning |
 |---|---|
 | `-C, --repo PATH` | directory to work in (default: current) |
@@ -248,6 +265,8 @@ n_gpu_layers = -1
 | `--no-skills`, `--skill-match {off,triggers,model}` | skills (see above) |
 | `--trace` | show the full trajectory (thinking, tool calls, complete results) |
 | `--max-steps N` | cap on model/tool round trips per request |
+| `--init-config [--force]` | write a default config file and exit |
+| `--set-config KEY=VALUE` | change a setting in the config file and exit (repeatable) |
 | `--version` | print the version |
 
 ## Using a model on a remote host
