@@ -45,12 +45,44 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--mode", choices=[m.value for m in Mode],
                    help="manual (ask before every change; default), auto (run ordinary changes, ask for "
                         "destructive ones), plan (read-only; produce a plan)")
+    p.add_argument("--init-config", action="store_true",
+                   help="write a default config file (to --config, or ~/.config/long/config.toml) and exit")
+    p.add_argument("--set-config", action="append", metavar="KEY=VALUE",
+                   help="change one setting in the config file and exit, e.g. openai.model=qwen2.5-coder:7b "
+                        "(repeatable; creates the file if needed)")
+    p.add_argument("--force", action="store_true",
+                   help="with --init-config: replace an existing config file (the old one is kept as .bak)")
     p.add_argument("--version", action="version", version=f"long {__version__}")
     return p.parse_args(argv)
 
 
+def config_command(a: argparse.Namespace) -> int:
+    """--init-config / --set-config: write the config file without starting a session."""
+    path = a.config or config.CONFIG_PATH
+    if a.request:
+        print("long: --init-config/--set-config can't be combined with a request", file=sys.stderr)
+        return 2
+    try:
+        if a.init_config:
+            backup = config.init(path, force=a.force)
+            print(f"wrote default config to {path}" + (f" (previous file kept as {backup})" if backup else ""))
+        if a.set_config:
+            for key, value in config.update(path, a.set_config):
+                print(f"set {config.describe(key, value)}")
+            print(f"saved {path}")
+    except (config.ConfigError, OSError) as e:
+        print(f"long: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     a = parse(argv)
+    if a.init_config or a.set_config:
+        return config_command(a)
+    if a.force:
+        print("long: --force only applies to --init-config", file=sys.stderr)
+        return 2
     cfg = config.load(a.config)
     if a.backend:
         cfg.backend = a.backend
@@ -96,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"long: {e}", file=sys.stderr)
         return 2
 
-    ui = ConsoleUI()
+    ui = ConsoleUI(config_path=a.config or config.CONFIG_PATH)
     ui.trace_enabled = cfg.trace
     if not is_repo:
         ui.notice(f"{root} is not a git repository; ask me to `git init` if you want one.")

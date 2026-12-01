@@ -77,7 +77,7 @@ Git runs with `GIT_TERMINAL_PROMPT=0`, `GIT_PAGER=cat`, `GIT_EDITOR=true`
 ### UI
 Plain scrolling transcript (rich): `›` user, dim tool-call lines
 (`$ git log --oneline -5`), truncated tool output, assistant prose.
-Slash commands: `/help /status /backend /model /clear /allowed /exit`. `/model` lists the server's models (GET /models) and switches for the session; unavailable for the llamacpp backend.
+Slash commands: `/help /status /backend /model /config /clear /allowed /exit`. `/model` lists the server's models (GET /models) and switches for the session; unavailable for the llamacpp backend.
 Ctrl-C cancels the current step; Ctrl-D exits.
 
 ### Config (`~/.config/long/config.toml`, flags override)
@@ -92,6 +92,14 @@ model_path = "~/models/qwen2.5-7b-instruct-q4_k_m.gguf"
 n_ctx = 8192
 n_gpu_layers = -1
 ```
+`long --init-config` writes the defaults (`config.init`; an existing file is refused unless `--force`, which keeps it as
+`.bak`), and `long --set-config KEY=VALUE` updates it (`config.update`; creates it from the defaults if missing). Both exit
+without a session. Keys are dotted (`openai.model`) and checked against `config.KEYS` for type and allowed values; every
+assignment is validated before anything is written. There is no TOML writer dependency: `config.render` serialises the
+file itself in a fixed, commented layout, keeping unknown keys, and the text is re-parsed before an atomic replace.
+Comments added by hand are lost on rewrite. The REPL's `/config` (`show`, `set`, `init`) uses the same functions on the
+session's config path, then applies session-adjustable settings (`mode`, `trace`, `max_steps`, `skills.match`,
+`openai.model`) to the running agent; backend and connection settings take effect on the next start.
 
 ### Filesystem tools (`ls`, `pwd`, `cd`)
 Native Python in `fs.py`, no subprocess or shell. `ls` and `cd` are confined to the project root
