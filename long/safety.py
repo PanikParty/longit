@@ -42,21 +42,121 @@ _MUTATE_SUBCOMMANDS = {
 _PROMOTE_FLAGS = ("--output", "-O", "--ext-diff", "--textconv", "--open-files-in-pager", "--exec")
 _BLOCKED_ANYWHERE = ("--upload-pack", "--receive-pack", "--exec=", "--config-env", "--ssh-command")
 
+# Options whose value is executed as a program. Git accepts unique prefixes of
+# long options (`clone --up=`, `rebase --ex=`, `grep --op=`), so these must be matched
+# by prefix rather than by exact string. The minimum prefix length is the shortest
+# one that is NOT ambiguous for that subcommand; anything shorter is rejected by git
+# itself, which is also why unlisted subcommands use exact matching.
+_UPLOAD_PACK = ("--upload-pack", {"clone": 3, "ls-remote": 3, "fetch": 5, "pull": 5})
+_RECEIVE_PACK = ("--receive-pack", {"push": 6, "send-pack": 6})  # --rece, not --rec (ambiguous)
+_EXEC = ("--exec", {"archive": 3, "rebase": 4, "push": 3, "send-pack": 3})
+_CLONE_CONFIG = ("--config", {"clone": 4})      # --co=... but --c is ambiguous
+_CLONE_TEMPLATE = ("--template", {"clone": 4})  # --te=... but --t is ambiguous
+_GREP_PAGER = ("--open-files-in-pager", {"grep": 4})  # --op=... but --o is ambiguous
+
+# Short options that consume the rest of their cluster (or the next argument) as
+# a value. Parsing stops at the first one so an attached value is not mistaken
+# for more option letters (e.g. clone -bfeature is a branch name, not -u).
+_CLONE_VALUE_OPTS = "boujc"
+_GREP_VALUE_OPTS = "ABCmfe"
+_REBASE_VALUE_OPTS = "CSsXx"
+
 
 def _has(args: list[str], *flags: str) -> bool:
-    for a in args:
+    for a in _options(args):
         for f in flags:
             if a == f or (f.startswith("--") and a.startswith(f + "=")):
                 return True
     return False
 
 
+def _options(args: list[str]) -> list[str]:
+    """Arguments before `--`; later ones are pathspecs, not options."""
+    return args[:args.index("--")] if "--" in args else args
+
+
+def _short_option(args: list[str], value_opts: str, wanted: str) -> str | None:
+    """Return a wanted short option found in a cluster, respecting values.
+
+    Git parses clustered short options left to right; an option in `value_opts`
+    consumes the rest of the cluster (or the next argument), so following letters
+    are its value and not options. `wanted` may name options that take values
+    (`u`/`c`) or optional ones (`O`).
+    """
+    values, wanted_set = set(value_opts), set(wanted)
+    opts = _options(args)
+    i = 0
+    while i < len(opts):
+        a = opts[i]
+        i += 1
+        if a == "-" or not a.startswith("-") or a.startswith("--"):
+            continue
+        cluster = a[1:]
+        for j, ch in enumerate(cluster):
+            if ch in wanted_set:
+                return ch
+            if ch in values:
+                if j == len(cluster) - 1:
+                    i += 1  # the value is the next argument
+                break
+    return None
+
+
 def _short_flag(args: list[str], letter: str) -> bool:
     """True if a combined short-flag cluster like -fd contains `letter`."""
-    for a in args:
+    for a in _options(args):
         if a.startswith("-") and not a.startswith("--") and letter in a[1:]:
             return True
     return False
+
+
+def _long_option(args: list[str], name: str, min_len: int) -> bool:
+    """True if an option is a prefix of `name` that is at least `min_len` chars.
+
+    Git accepts unique prefixes of long options, so `git clone --up=...` is
+    `--upload-pack` and `git rebase --ex=...` is `--exec`. Matching the exact
+    string alone lets the option through.
+    """
+    for a in _options(args):
+        head = a.split("=", 1)[0]
+        if head.startswith("--") and len(head) >= min_len and name.startswith(head):
+            return True
+    return False
+
+
+def _program_option(sub: str, rest: list[str]) -> str | None:
+    """The program-executing option in `rest`, if any.
+
+    All of these run a model-supplied command, so they must be BLOCKED in every
+    mode. They are listed by the subcommands that accept them because the short
+    and abbreviated forms differ (e.g. `-u` is `--upload-pack` for clone but
+    `--update-head-ok` for fetch).
+    """
+    for name, subs in (_UPLOAD_PACK, _RECEIVE_PACK, _EXEC, _CLONE_CONFIG, _CLONE_TEMPLATE):
+        if sub in subs and _long_option(rest, name, subs[sub]):
+            return name
+    if sub == "clone":
+        hit = _short_option(rest, _CLONE_VALUE_OPTS, "uc")
+        if hit:
+            return "-u/--upload-pack" if hit == "u" else "-c/--config"
+    if sub == "rebase" and _short_option(rest, _REBASE_VALUE_OPTS, "x"):
+        return "-x/--exec"
+    return None
+
+
+def _pager_option(sub: str, rest: list[str]) -> str | None:
+    """A read command's pager option whose value is executed as a program.
+
+    `git grep -O<pager>` / `--open-files-in-pager[=<pager>]` runs the pager even
+    for a read-only search, so it is BLOCKED rather than auto-run as READ (or
+    auto-approved as MUTATE in auto mode).
+    """
+    if sub != "grep":
+        return None
+    if (_long_option(rest, _GREP_PAGER[0], _GREP_PAGER[1][sub])
+            or _short_option(rest, _GREP_VALUE_OPTS, "O")):
+        return _GREP_PAGER[0]
+    return None
 
 
 def split_global(argv: list[str]) -> tuple[list[str], str, list[str]]:
@@ -90,9 +190,15 @@ def classify(argv: list[str]) -> Verdict:
         return Verdict(Risk.BLOCKED, "", "no git subcommand given")
     if sub.startswith("!") or "/" in sub:
         return Verdict(Risk.BLOCKED, sub, "shell or path-style subcommands are not allowed")
-    for a in rest:
+    for a in _options(rest):
         if any(a.startswith(b) for b in _BLOCKED_ANYWHERE):
             return Verdict(Risk.BLOCKED, sub, f"option {a.split('=',1)[0]} can execute arbitrary programs")
+    program = _program_option(sub, rest)
+    if program:
+        return Verdict(Risk.BLOCKED, sub, f"option {program} can execute arbitrary programs")
+    pager = _pager_option(sub, rest)
+    if pager:
+        return Verdict(Risk.BLOCKED, sub, f"option {pager} can execute arbitrary programs")
 
     risk, reason = _classify_sub(sub, rest)
     return Verdict(risk, sub, reason)

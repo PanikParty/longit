@@ -52,7 +52,11 @@ Classification works on the parsed argv, never on the natural-language request.
 | READ | auto-run | `status`, `log`, `diff`, `show`, `branch` (list), `stash list`, `config --get` |
 | MUTATE | show command, ask `[y/n/a]`; `a` allows that subcommand for the session | `add`, `commit`, `checkout`, `merge`, `rebase`, `push`, `stash push` |
 | DESTRUCTIVE | show command + warning, ask, **no** session-allow | `reset --hard`, `clean -f`, `push --force/--delete`, `branch -D`, `checkout -- .`, `reflog expire`, `gc --prune` |
-| BLOCKED | refused, model told why | `-c`/`--config-env` overrides, `--exec`, `--upload-pack`, alias/`!` commands, `-C` outside the repo |
+| BLOCKED | refused, model told why | `-c`/`--config-env` overrides, `--exec`, `--upload-pack`, `--receive-pack`, `clone -c/--config`, `clone --template`, `grep -O/--open-files-in-pager`, alias/`!` commands, `-C` outside the repo |
+
+Git accepts unique prefixes of long options, so these are matched by prefix and short-option
+form too (`clone --up=...`, `rebase -x`, `grep --op=...`); exact spellings alone would let
+them through.
 
 Unknown subcommands default to MUTATE. Read-class commands carrying flags that
 can write files or spawn programs (`--output`, `--ext-diff`, `--textconv`, `-O`)
