@@ -110,3 +110,33 @@ def test_config_and_cli_mode(tmp_path, capsys):
     cfgfile.write_text('mode = "yolo"\n')
     assert main(["--config", str(cfgfile), "-C", str(tmp_path), "x"]) == 2
     assert "unknown mode" in capsys.readouterr().err
+
+
+def test_auto_blocks_grep_pager_program_execution(repo, tmp_path):
+    # `git grep -O<pager>` executes the pager even for a read-only search,
+    # so it must be BLOCKED (auto mode runs MUTATE commands unattended).
+    (repo / "b.txt").write_text("needle\n")
+    git(repo, "add", "b.txt")
+    git(repo, "commit", "-q", "-m", "needle")
+    marker = tmp_path / "pager-ran"
+    ui = FakeUI()
+    be = FakeBackend([AssistantTurn(tool_calls=[call("grep", f"-Otouch {marker}", "needle")]),
+                      AssistantTurn(text="ok")])
+    Agent(be, repo, ui, mode=Mode.AUTO).run_turn("search")
+    assert confirms(ui) == []
+    assert not marker.exists()
+    assert any("blocked by safety policy" in m["content"] for m in be.seen[-1] if m["role"] == "tool")
+
+
+def test_auto_blocks_program_execution_options(repo, tmp_path):
+    marker = tmp_path / "upload-pack-ran"
+    ui = FakeUI()
+    be = FakeBackend([AssistantTurn(tool_calls=[
+        call("clone", "-u", f"touch {marker}", str(repo), str(tmp_path / "dst")),
+        call("rebase", "--exec", f"touch {marker}", "main", id="c2"),
+    ]), AssistantTurn(text="ok")])
+    Agent(be, repo, ui, mode=Mode.AUTO).run_turn("go")
+    assert confirms(ui) == []
+    assert not marker.exists()
+    tool_msgs = [m["content"] for m in be.seen[-1] if m["role"] == "tool"]
+    assert len(tool_msgs) == 2 and all("blocked by safety policy" in t for t in tool_msgs)

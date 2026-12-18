@@ -81,3 +81,58 @@ def test_gh_pr_classification():
 ])
 def test_gh_pr_blocked(argv):
     assert classify_gh(argv).risk is Risk.BLOCKED
+
+
+# Program-execution options are BLOCKED in every mode. Git accepts unique
+# prefixes of long options, so the exact option name is not enough.
+@pytest.mark.parametrize("argv", [
+    ["grep", "-Otouch /tmp/x", "needle"],
+    ["grep", "-pOtouch /tmp/x", "needle"],
+    ["grep", "-O", "touch /tmp/x", "needle"],
+    ["grep", "--open-files-in-pager=touch /tmp/x", "needle"],
+    ["grep", "--op=touch /tmp/x", "needle"],
+    ["grep", "-efoo", "-Otouch /tmp/x", "needle"],
+    ["clone", "-u", "touch /tmp/x", "u", "d"],
+    ["clone", "-utouch /tmp/x", "u", "d"],
+    ["clone", "-qu", "touch /tmp/x", "u", "d"],
+    ["clone", "--upload-pack=touch /tmp/x", "u", "d"],
+    ["clone", "--up=touch /tmp/x", "u", "d"],
+    ["clone", "--u=touch /tmp/x", "u", "d"],
+    ["clone", "-c", "core.sshCommand=evil", "u", "d"],
+    ["clone", "-cuser.name=t", "u", "d"],
+    ["clone", "--config", "core.sshCommand=evil", "u", "d"],
+    ["clone", "--co=core.sshCommand=evil", "u", "d"],
+    ["clone", "--template", "/tmp/t", "u", "d"],
+    ["clone", "--te=/tmp/t", "u", "d"],
+    ["fetch", "--upload-pack=evil", "origin"],
+    ["fetch", "--upl=evil", "origin"],
+    ["pull", "--upload-pack", "evil", "origin"],
+    ["ls-remote", "--upload-pack", "evil", "u"],
+    ["push", "--exec=evil", "origin"],
+    ["push", "--e=evil", "origin"],
+    ["push", "--receive-pack=evil", "origin"],
+    ["push", "--rece=evil", "origin"],
+    ["rebase", "--exec", "touch /tmp/x", "main"],
+    ["rebase", "--ex=touch /tmp/x", "main"],
+    ["rebase", "-x", "touch /tmp/x", "main"],
+    ["rebase", "-qx", "touch /tmp/x", "main"],
+    ["archive", "--exec=evil", "--remote", "host", "HEAD"],
+    ["archive", "--e=evil", "--remote", "host", "HEAD"],
+])
+def test_program_execution_options_are_blocked(argv):
+    assert classify(argv).risk is Risk.BLOCKED
+
+
+@pytest.mark.parametrize("argv", [
+    ["clone", "-b", "main", "u", "d"],          # -b consumes the next arg
+    ["clone", "-bmain", "u", "d"],              # and the rest of its cluster
+    ["fetch", "--up=evil", "origin"],           # ambiguous for fetch: git rejects it
+    ["push", "--rec=evil", "origin"],           # ambiguous for push: git rejects it
+    ["diff", "-O", "/tmp/order", "HEAD"],       # -O means orderfile here, not pager
+    ["log", "-pO/tmp/order"],
+    ["diff", "--", "--exec=evil"],              # after -- these are pathspecs
+    ["log", "--", "-O"],
+    ["grep", "-e", "-O", "needle"],              # -O is the pattern after -e
+])
+def test_lookalike_options_are_not_blocked(argv):
+    assert classify(argv).risk is not Risk.BLOCKED

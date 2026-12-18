@@ -94,7 +94,7 @@ proposed.
 | READ | runs automatically | `status`, `log`, `diff`, `show`, `branch` (list), `gh pr view` |
 | MUTATE | shows the command and asks `[y/N/a]`; `a` allows that subcommand for the session | `add`, `commit`, `checkout`, `merge`, `push`, `gh repo create --private`, `gh pr create` |
 | DESTRUCTIVE | shows a warning and asks every time | `reset --hard`, `clean -f`, `push --force`, `branch -D`, `gh repo create --public` |
-| BLOCKED | refused, and the model is told why | `-c` config overrides, `--exec`, aliases, `-C` outside the project, any `gh` command not listed below |
+| BLOCKED | refused, and the model is told why | `-c` config overrides, `--exec`, `-u`/`--upload-pack`, `clone -c/--config`, `clone --template`, `grep -O`, aliases, `-C` outside the project, any `gh` command not listed below |
 
 Unknown git subcommands are treated as mutating. Even in `auto` mode, destructive commands still ask and blocked
 ones stay blocked; there is no "approve everything" mode. With no terminal to answer (for example `< /dev/null`),
