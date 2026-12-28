@@ -62,10 +62,29 @@ _GREP_VALUE_OPTS = "ABCmfe"
 _REBASE_VALUE_OPTS = "CSsXx"
 
 
+def _abbreviates(option: str, name: str) -> bool:
+    """True if `option` is an abbreviation of the long option `name`.
+
+    Git accepts any unambiguous prefix of a long option (`reset --har` is
+    `--hard`, `push --force-w` is `--force-with-lease`), so matching the exact
+    string alone lets a DESTRUCTIVE flag be spelled as a MUTATE one — and in
+    auto mode MUTATE runs without asking. Treating every prefix as the option
+    over-approximates only for abbreviations git itself rejects as ambiguous.
+    """
+    return option.startswith("--") and len(option) >= 3 and name.startswith(option)
+
+
 def _has(args: list[str], *flags: str) -> bool:
     for a in _options(args):
+        head, _, value = a.partition("=")
         for f in flags:
-            if a == f or (f.startswith("--") and a.startswith(f + "=")):
+            if a == f:
+                return True
+            fhead, _, fvalue = f.partition("=")
+            if fvalue:  # a flag with a value matches only with that same value
+                if value == fvalue and _abbreviates(head, fhead):
+                    return True
+            elif _abbreviates(head, f):
                 return True
     return False
 
@@ -308,7 +327,8 @@ def _classify_sub(sub: str, a: list[str]) -> tuple[Risk, str]:
         return M, "publishes commits to a remote"
 
     if sub == "rebase":
-        return (D, "rewrites history") if _has(a, "--root") or "-i" in a or "--interactive" in a else (M, "rewrites history")
+        return ((D, "rewrites history")
+                if _has(a, "--root", "-i", "--interactive") or _short_flag(a, "i") else (M, "rewrites history"))
 
     if sub in ("filter-branch",):
         return D, "rewrites entire history"
