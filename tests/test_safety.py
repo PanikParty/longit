@@ -123,6 +123,39 @@ def test_program_execution_options_are_blocked(argv):
     assert classify(argv).risk is Risk.BLOCKED
 
 
+# git accepts any unambiguous abbreviation of a long option, so a DESTRUCTIVE flag
+# spelled short (`reset --har`, `push --force-w`) must not fall back to MUTATE —
+# in auto mode MUTATE runs without asking.
+@pytest.mark.parametrize("argv", [
+    ["reset", "--har"],
+    ["reset", "--merg"],
+    ["push", "--force-w", "origin", "main"],
+    ["push", "--del", "origin", "x"],
+    ["push", "--mir", "origin"],
+    ["push", "--prun", "origin"],
+    ["rebase", "--roo"],
+    ["rebase", "--inter", "HEAD~2"],
+    ["rebase", "-iq", "HEAD~2"],
+    ["checkout", "--forc", "main"],
+    ["switch", "--disc", "main"],
+    ["switch", "--forc", "main"],
+    ["worktree", "remove", "--forc", "x"],
+    ["gc", "--prun=now"],
+])
+def test_abbreviated_destructive_flags_stay_destructive(argv):
+    assert classify(argv).risk is Risk.DESTRUCTIVE
+
+
+@pytest.mark.parametrize("argv,expected", [
+    (["gc", "--prun=never"], M),          # abbreviation of the value, not the option
+    (["push", "--tags", "origin"], M),    # not an abbreviation of a destructive flag
+    (["log", "--oneline", "-5"], R),
+    (["diff", "--stat"], R),
+])
+def test_abbreviations_do_not_over_classify(argv, expected):
+    assert classify(argv).risk is expected
+
+
 @pytest.mark.parametrize("argv", [
     ["clone", "-b", "main", "u", "d"],          # -b consumes the next arg
     ["clone", "-bmain", "u", "d"],              # and the rest of its cluster
